@@ -3,6 +3,9 @@ from typing import Optional
 from pydantic import BaseSettings, validator
 
 class Settings(BaseSettings):
+    class Config:
+        env_file = '.env'
+        env_file_encoding = 'utf-8'
     app_name: str = "AI Email Auto-Reply Agent"
     app_version: str = "1.0.0"
     phase: str = "15_final"
@@ -34,6 +37,8 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
     database_url: str = "sqlite:///./email_automation.db"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5-coder:7b"
     openai_api_key: Optional[str] = None
     gmail_client_id: Optional[str] = None
     gmail_client_secret: Optional[str] = None

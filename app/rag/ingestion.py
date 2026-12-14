@@ -1,4 +1,5 @@
 import os
+import re
 import glob
 import hashlib
 from typing import List, Dict, Any
@@ -8,28 +9,59 @@ from app.rag.vector_store import VectorStore, InMemoryVectorStore
 
 log = get_logger(__name__)
 
+def _split_long_block(block: str, chunk_size: int) -> List[str]:
+    """Split a single oversized paragraph on line boundaries so no text is dropped."""
+    chunks: List[str] = []
+    cur = ""
+    for line in block.split("\n"):
+        if len(line) > chunk_size:
+            if cur:
+                chunks.append(cur.strip())
+                cur = ""
+            chunks.extend(line[i:i + chunk_size] for i in range(0, len(line), chunk_size))
+            continue
+        cand = line if not cur else f"{cur}\n{line}"
+        if len(cand) <= chunk_size:
+            cur = cand
+        else:
+            chunks.append(cur.strip())
+            cur = line
+    if cur:
+        chunks.append(cur.strip())
+    return [c for c in chunks if c]
+
 def chunk_text(text: str, *, chunk_size: int = 500, overlap: int = 50) -> List[str]:
+    """Chunk knowledge text on paragraph (Q&A) boundaries first so a question and its
+    answer stay in the same chunk. Only oversized paragraphs are line-split, so no
+    answer text is ever stranded in an unretrieved gap between chunks.
+    `overlap` is retained for API compatibility; paragraph-aware chunking does not
+    need it (overlapping fixed windows is what previously split Q&A pairs apart)."""
     if not text:
         return []
     text = text.strip()
     if len(text) <= chunk_size:
         return [text]
-    chunks = []
-    start = 0
-    while start < len(text):
-        end = start + chunk_size
-        chunk = text[start:end]
-        # try to break at paragraph/newline boundary
-        if end < len(text):
-            # look back for newline near end
-            cut = chunk.rfind("\n")
-            if cut > chunk_size * 0.6:
-                chunk = chunk[:cut]
-                end = start + cut
-        chunks.append(chunk.strip())
-        if end >= len(text):
-            break
-        start = max(end - overlap, start + chunk_size - overlap)
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+    if not blocks:
+        blocks = [text]
+    units: List[str] = []
+    for b in blocks:
+        if len(b) <= chunk_size:
+            units.append(b)
+        else:
+            units.extend(_split_long_block(b, chunk_size))
+    chunks: List[str] = []
+    cur = ""
+    for u in units:
+        cand = u if not cur else f"{cur}\n\n{u}"
+        if len(cand) <= chunk_size:
+            cur = cand
+        else:
+            if cur:
+                chunks.append(cur.strip())
+            cur = u
+    if cur:
+        chunks.append(cur.strip())
     return [c for c in chunks if c]
 
 def ingest_knowledge_dir(*, knowledge_dir: str = "./knowledge", chunk_size: int = 500, overlap: int = 50, embedding_provider: EmbeddingProvider = None, vector_store: VectorStore = None) -> Dict[str, Any]:

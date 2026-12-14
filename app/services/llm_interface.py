@@ -1,4 +1,5 @@
 import json
+import requests
 from typing import Dict, Any, Protocol, Optional
 from abc import ABC, abstractmethod
 from app.core.logging import get_logger
@@ -73,13 +74,72 @@ class OpenAILLMProvider(LLMProvider):
             log.error(f"LLM generate failed: {type(e).__name__}")
             raise RuntimeError(f"LLM call failed: {str(e)[:300]}") from e
 
+
+class OllamaLLMProvider(LLMProvider):
+    """Local Ollama provider — no paid API required."""
+    # First request must load the model into memory (cold load). A generous read
+    # timeout avoids failing that load; keep_alive then keeps the model resident so
+    # the next request does not have to pay the cold-load cost again.
+    COLD_LOAD_TIMEOUT_SECONDS = 900
+    KEEP_ALIVE = "24h"
+
+    def __init__(self, base_url: str = "http://localhost:11434", model: str = "qwen2.5-coder:7b"):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+
+    def generate_json(self, system_prompt: str, user_prompt: str, *, model: Optional[str] = None) -> Dict[str, Any]:
+        m = model or self.model
+        log.info("Ollama LLM generate_json", extra={"extra_data": {"model": m, "system_len": len(system_prompt), "user_len": len(user_prompt)}})
+
+        try:
+            resp = requests.post(
+                f"{self.base_url}/api/chat",
+                json={
+                    "model": m,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "stream": False,
+                    "format": "json",
+                    "options": {"temperature": 0.1, "keep_alive": self.KEEP_ALIVE, "num_predict": 256},
+                },
+                timeout=(15, self.COLD_LOAD_TIMEOUT_SECONDS),
+            )
+            resp.raise_for_status()
+
+            data = resp.json()
+            content = data.get("message", {}).get("content", "{}")
+            parsed = json.loads(content)
+
+            if not isinstance(parsed, dict):
+                raise ValueError("Ollama returned non-dict JSON")
+
+            return parsed
+
+        except Exception as e:
+            log.error(f"Ollama LLM generate failed: {type(e).__name__}")
+            raise RuntimeError(f"Ollama call failed: {str(e)[:300]}") from e
+
 def get_llm_provider() -> LLMProvider:
     from app.core.config import get_settings
     s = get_settings()
+
+    if s.llm_provider == "ollama":
+        try:
+            return OllamaLLMProvider(
+                base_url=s.ollama_base_url,
+                model=s.ollama_model,
+            )
+        except Exception as e:
+            log.warning(f"Ollama provider unavailable, falling back to mock: {e}")
+            return MockLLMProvider()
+
     if s.llm_provider == "openai" and s.openai_api_key and s.openai_api_key != "sk-test-your-key-here":
         try:
             return OpenAILLMProvider(api_key=s.openai_api_key, model=s.llm_model)
         except Exception as e:
             log.warning(f"OpenAI provider unavailable, falling back to mock: {e}")
             return MockLLMProvider()
+
     return MockLLMProvider()

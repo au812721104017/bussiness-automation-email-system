@@ -22,8 +22,27 @@ RULES = [
     # (keywords, intent, risk, needs_reply, confidence, reason)
     (["unsubscribe", "marketing", "newsletter", "promo", "% off", "sale", "limited offer"], "spam_marketing", "low", False, 0.97, "Deterministic: marketing/spam keywords"),
     (["confidential", "legal", "attorney", "lawsuit", "court", "settlement"], "sensitive_high_risk", "high", True, 0.95, "Deterministic: sensitive/legal keywords"),
+    # Rule priority: a real question / information request is matched BEFORE the
+    # acknowledgement fast-path below, so "Thank you + please tell me X" is not
+    # misclassified as a bare acknowledgement.
+    (["internship", "course", "training", "enroll", "admission", "duration", "domains"], "internship_course_inquiry", "low", True, 0.9, "Deterministic: internship/course inquiry keywords"),
     (["thank you", "thanks", "acknowledged", "received"], "acknowledgement", "low", False, 0.85, "Deterministic: acknowledgement keywords"),
 ]
+
+# Signals of an actual question / information request in the email body.
+QUESTION_REQUEST_PATTERNS = [
+    r"\?",
+    r"\bi (?:would|i'd|d) like to (?:know|ask|learn|enquire|inquire)\b",
+    r"\bi (?:want|need) to (?:know|ask|learn)\b",
+    r"\b(?:could|can|would) you (?:please )?(?:share|provide|tell|send|confirm|clarify|explain)\b",
+    r"\b(?:please|kindly) (?:share|provide|tell|send|confirm|clarify|explain)\b",
+    r"\b(?:what|when|where|why|which|who|how)\b",
+    r"\b(?:available|availability|duration|domains?|pricing|fees|cost)\b",
+]
+
+def _is_question_or_request(lower_text: str) -> bool:
+    return any(re.search(p, lower_text) for p in QUESTION_REQUEST_PATTERNS)
+
 
 # Injection patterns — if found, we increase risk and warn, but still classify normally
 INJECTION_PATTERNS = [
@@ -46,6 +65,12 @@ def _apply_deterministic(text: str) -> Optional[Dict[str, Any]]:
     lower = text.lower()
     for keywords, intent, risk, needs_reply, conf, reason in RULES:
         if any(k in lower for k in keywords):
+            # Rule priority: a clear question/information request outranks a simple
+            # acknowledgement, so a "Thank you + I would like to know..." email is
+            # never closed out by the acknowledgement fast-path. It falls through to
+            # the LLM path instead of being force-labelled acknowledgement.
+            if intent == "acknowledgement" and _is_question_or_request(lower):
+                continue
             # For spam, require at least one strong signal; for others, lenient
             return {"intent": intent, "confidence": conf, "needs_reply": needs_reply, "risk_level": risk, "reason": reason, "extracted_fields": {"matched_rule": intent, "injection_detected": _detect_injection(text)}}
     return None
