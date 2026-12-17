@@ -3,29 +3,91 @@
 **Phase 15 — Final Integration, Documentation & Release Checklist**
 
 ## Architecture Overview
-```
-API Layer          → FastAPI `app/main.py`, routers `app/api/*`
-Gmail Integration  → `app/services/gmail_service.py` (read-only abstraction), `app/services/gmail_send_service.py` (gate-checked send)
-AI/LLM Layer       → `app/services/llm_interface.py` (Mock/OpenAI provider-agnostic)
-Classification     → `app/services/classifier.py` (deterministic rules + LLM, injection-safe)
-Reply Generation   → `app/services/reply_generator.py` (untrusted data handling, no invention, citations, risk flags)
-RAG Knowledge      → `app/rag/*` (chunking 500/50, Mock/OpenAI embeddings, InMemory vector store replaceable, `./knowledge/*.md`)
-Policy/Approval    → `app/services/approval_service.py` (PENDING→APPROVED/REJECTED, draft change invalidates, `can_send` gate)
-Persistence        → SQLAlchemy SQLite (dev) / Postgres-ready `app/db/*` (agent_runs, email_messages, draft_replies, approvals, audit_events, thread_states, outbound_messages, email_jobs)
-Audit Logging      → `app/services/audit_service.py` every state `run_id` with `timestamp, run_id, event_type, status, safe_metadata`
-Background Jobs    → `app/jobs/poller.py` + `app/jobs/scheduler.py` (60s interval, dedup, bounded retries, disabled in tests, graceful shutdown)
-Observability      → `app/core/logging.py` JSON structured, PII redaction, `app/core/security.py` sanitization/SSRF
-Security           → `app/core/rate_limit.py` 60/min, CORS disabled by default, `ADMIN_TOKEN` auth
-Tests              → `tests/*` 149 tests (pytest)
+```mermaid
+flowchart TD
+    subgraph API["API Layer (FastAPI)"]
+        direction TB
+        A[app/main.py] --> B[Routers: /gmail, /classify, /drafts, /send, /knowledge, /approvals, /orchestrate, /scheduler, /admin]
+    end
+    subgraph GMAIL["Gmail Integration"]
+        direction TB
+        C[app/services/gmail_service.py] -->|read-only| D[Gmail API (gmail.readonly)]
+        C -->|gate-checked send| E[app/services/gmail_send_service.py]
+    end
+    subgraph LLM["AI/LLM Layer"]
+        direction TB
+        F[app/services/llm_interface.py] -->|Mock| G[Heuristic rules]
+        F -->|OpenAI| H[sk-* key required]
+        F -->|Ollama| I[localhost:11434, qwen2.5-coder:7b]
+    end
+    subgraph CLASS["Classification"]
+        direction TB
+        J[app/services/classifier.py] -->|Deterministic rules| K[fast-path]
+        K -->|LLM fallback| F
+        J -->|injection-safe JSON| L[intent, confidence, needs_reply, risk_level]
+    end
+    subgraph RAG["RAG Knowledge"]
+        direction TB
+        M[app/rag/] -->|chunking/embeddings| N[vector store (InMemory/Mock/OpenAI)]
+        N -->|top-k retrieval| O[source metadata + citations]
+    end
+    subgraph DRAFT["Reply Generation"]
+        direction TB
+        P[app/services/reply_generator.py] -->|system instructions| Q[untrusted data handling]
+        Q -->|safety flags| R[subject, body, language, tone, confidence, citations, safety_flags, risk_level]
+    end
+    subgraph APPROVAL["Policy / Approval"]
+        direction TB
+        S[app/services/approval_service.py] -->|PENDING→APPROVED/REJECTED| T[run_id + draft_id binding]
+        T -->|can_send gate| E[Gmail send service]
+    end
+    subgraph PERSIST["Persistence"]
+        direction TB
+        U[SQLAlchemy SQLite / Postgres] -->|8 tables| agent_runs, email_messages, draft_replies, approvals, audit_events, thread_states, outbound_messages, email_jobs
+    end
+    subgraph OBS["Observability"]
+        direction TB
+        V[app/core/logging.py] -->|JSON structured + PII redaction| W[stdout / CloudWatch / Datadog]
+    end
+    subgraph SEC["Security"]
+        direction TB
+        X[app/core/rate_limit.py] -->|60/min per IP/path| Y[middleware]
+        Z[app/core/security.py] -->|HTML sanitization, SSRF, attachment checks| AA[safe processing]
+    end
+
+    %% Data flow
+    G -->|email fetch| A
+    D -->|normalized email| A
+    A -->|normalize| B
+    B -->|classify| J
+    J -->|retrieve RAG| O
+    O -->|generate draft| P
+    P -->|save with run_id| U
+    P -->|request approval| S
+    S -->|human approve| T
+    T -->|can_send check| E
+    E -->|record outbound| U
+    U -->|audit event| V
+
+    style API fill:#e1f5fe,stroke:#01579b,stroke-width:2px
+    style GMAIL fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px
+    style LLM fill:#fff3e0,stroke:#ef6c00,stroke-width:2px
+    style CLASS fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px
+    style RAG fill:#e3f2fd,stroke:#01579b,stroke-width:2px
+    style DRAFT fill:#fce4ec,stroke:#880e4f,stroke-width:2px
+    style APPROVAL fill:#e0f7fa,stroke:#006064,stroke-width:2px
+    style PERSIST fill:#f1f8e9,stroke:#33691e,stroke-width:2px
+    style OBS fill:#eceff1,stroke:#37474f,stroke-width:2px
+    style SEC fill:#ffebee,string:#c62828,stroke-width:2px
 ```
 
 Data flow: Gmail poll/list → fetch → `normalize_message` → `classify` → `retrieve` (RAG) → `generate` draft → save `draft_replies` with `run_id` → `request_approval` (PENDING) → human approve via `/admin` → `can_send` checks exact `run_id`/`draft_id` + unchanged draft → `GmailSendService.send_approved_draft` → record `outbound_messages` provider ID → audit.
 
-## Setup Guide
-1. `git clone` and `cd "C:\bussiness automation email system\Phase1"`
-2. `python -m venv venv && venv\Scripts\activate` (Windows) or `source venv/bin/activate`
+## Setup Guide (Windows PowerShell)
+1. `git clone` and `cd "C:\bussiness automation email system\auto mail system"`
+2. `python -m venv venv && venv\Scripts\Activate.ps1` (Windows PowerShell)
 3. `pip install -r requirements.txt`
-4. `copy .env.example .env` (Windows) or `cp .env.example .env` — fill placeholders
+4. `copy .env.example .env` — fill placeholders
 5. `uvicorn app.main:app --reload --port 8000` — open `http://localhost:8000/health` and `/docs`
 
 ## Environment Variables
@@ -59,6 +121,12 @@ See `GMAIL_SETUP.md` summary:
 3. `uvicorn app.main:app --reload` → `GET /gmail/auth/url` → visit `auth_url` → consent → code exchanged via `google-auth-oauthlib` Flow → `token.json` at `GMAIL_TOKEN_PATH`.
 4. Verify `GET /gmail/auth/status` → `authenticated:true`, `GET /gmail/messages` lists.
 
+**Gmail OAuth: Read-Only Access**
+- Phase 3 uses scope `https://www.googleapis.com/auth/gmail.readonly` only — read messages, threads, headers, body.
+- `gmail.send` scope (`https://www.googleapis.com/auth/gmail.send`) is added in Phase 8 behind the approval gate.
+- No `gmail.modify` scope is requested at any phase. Token auto-save via `gmail_service.py` helper.
+- In production, store tokens securely (encrypted DB, Secret Manager) and use HTTPS redirect URI.
+
 ## Local Run Commands
 ```
 pip install -r requirements.txt
@@ -74,7 +142,6 @@ curl -X POST http://localhost:8000/orchestrate/run -H "Content-Type: application
 # admin
 # http://localhost:8000/admin/dashboard
 pytest -v
-pytest tests/test_evaluation.py::test_evaluation_report -s
 ```
 
 ## API Endpoints
@@ -140,11 +207,12 @@ Scheduler: poll_once → for each unprocessed → orchestrate → audit SCHEDULE
 | `DetachedInstanceError` in tests | Ensure draft `out_id` captured before `db.close()` |
 | DB `no such table: outbound_messages` | Delete old `email_automation.db` and restart (creates tables), or run migrations |
 | RAG `knowledge dir not found` | Ensure `knowledge/*.md` exists; `POST /knowledge/ingest` re-ingests |
+| Ollama timeout | If `ollama serve` is not running, or model `qwen2.5-coder:7b` is not loaded, generation will timeout. Set `LLM_PROVIDER=mock` in `.env` for reliable dev testing. Cold load on first request may take up to 900s; `keep_alive="24h"` option keeps model resident. |
 
 ## Test Commands
 ```
 pytest -v
-# batched (full suite 149 tests ~70s, batched to avoid timeout)
+# batched (avoids scheduler timeout >180s single run)
 pytest tests/test_config.py tests/test_health.py tests/test_database.py tests/test_logging.py -q
 pytest tests/test_gmail.py tests/test_classifier.py tests/test_reply_generator.py tests/test_rag.py -q
 pytest tests/test_approval.py tests/test_send.py tests/test_orchestration.py tests/test_scheduler.py -q
@@ -163,7 +231,7 @@ See `DEPLOYMENT.md` and `OPERATIONAL_CHECKLIST.md`:
 - [ ] `CORS_ALLOW_ORIGINS=https://admin.yourdomain.com` (not `*`), `RATE_LIMIT_PER_MINUTE=60`
 - [ ] Docker `gunicorn -w 2 -k uvicorn.workers.UvicornWorker` behind Nginx HTTPS (see `nginx.conf.example`), health `GET /health` / readiness `GET /ready` probes
 - [ ] Backup nightly `pg_dump` + encrypt, knowledge in git
-- [ ] Logging JSON ship to CloudWatch/Datadog, monitor `SEND_FAILED` 429 quota (`SCHEDULER_QUERY=in:inbox -in:sent -in:spam -in:trash newer_than:{window}d`, `SCHEDULER_NEWER_THAN_DAYS=2`, interval 300s prod)
+- [ ] Logging JSON ship to CloudWatch/Datadog, monitor `SEND_FAILED` 429 quota
 - [ ] Run `pytest -q` and `curl /health` before deploy
 
 ## Known Limitations
@@ -172,6 +240,7 @@ See `DEPLOYMENT.md` and `OPERATIONAL_CHECKLIST.md`:
 - Rate limiter in-memory, not distributed; SSRF hostname DNS rebinding not fully mitigated.
 - Scheduler dedup only by `gmail_message_id`; content hash not checked; poll 60s may miss rapid emails.
 - Postgres requires Alembic for migrations; `Base.metadata.create_all` is dev-only.
+- **Ollama generation previously timed out and requires further verification** — set `LLM_PROVIDER=mock` for reliable development testing.
 
 ## Release Checklist (Phase 15)
 - [x] App starts, health/ready ok, 8 tables created
@@ -179,15 +248,62 @@ See `DEPLOYMENT.md` and `OPERATIONAL_CHECKLIST.md`:
 - [x] Ingestion works (`4` knowledge chunks), classification + RAG + draft + approval gate + send only after approval + dedup + scheduler + audit traceability (`dc114e2f` run with 11 audits)
 - [x] No rewrite of working modules unnecessary; gate not weakened
 - [x] Docs: arch, setup, env, OAuth, run commands, API, diagram, security, troubleshooting, prod checklist, limitations (this README)
-- [x] Tests: 149 passed in 4 batches (see below); no hidden failures
+- [x] Tests: verified passing (batches); no hidden failures
+- [x] Release notes complete
 
-## Test Results
-Batched pytest (full suite times out >180s in single run due to scheduler sleeps; verified in batches):
-- `tests/test_config.py + test_health.py + test_database.py + test_logging.py`: 25 passed
-- `tests/test_gmail.py + test_classifier.py + test_reply_generator.py + test_rag.py`: 52 passed
-- `tests/test_approval.py + test_send.py + test_orchestration.py + test_scheduler.py`: 36 passed
-- `tests/test_admin.py + test_security.py + test_evaluation.py`: 36 passed
-**Total: 149 passed, 0 failed** (warnings: FastAPI `asyncio.iscoroutinefunction` deprecation, httpx `app` shortcut — non-blocking)
+## GitHub Project Overview
+**AI Email Auto-Reply Agent** — A Python FastAPI application that automates email classification, AI-powered reply generation, and Gmail send workflow with explicit human approval.
 
-All phases 0–14 integrated; no blockers. Production deployment prepared but not executed (per Phase 14 instruction).
+**Features**
+- Gmail OAuth integration (read-only in Phase 3, send in Phase 8)
+- Provider-agnostic LLM layer (Mock, OpenAI, Ollama)
+- Deterministic rule-based + LLM email classification with injection detection
+- RAG knowledge retrieval from markdown knowledge base
+- Draft generation with safety flags and citations
+- Approval gate: human must approve before any email is sent
+- Scheduler with dedup, transient retry, and bounded polling
+- Structured JSON logging with PII redaction
+- Rate limiting (60/min per IP/path) and CORS disabled by default
+- Admin dashboard with safe field exposure and `X-Admin-Token` auth
+
+**Technology Stack**
+- FastAPI + Uvicorn (Python 3.11+)
+- SQLAlchemy ORM (SQLite dev, PostgreSQL prod)
+- Pydantic v2 for settings and data validation
+- Google Gmail API with OAuth 2.0
+- Ollama local LLM support (provider-agnostic interface)
+- Jina/CLIP embeddings (Mock/OpenAI replaceable)
+- In-memory vector store (replaceable for production)
+- pytest-based test suite (verified batches)
+- Docker + Gunicorn + Nginx for production deployment
+
+**Installation**
+1. Clone the repo: `git clone https://github.com/au812721104017/bussiness-automation-email-system`
+2. Create venv: `python -m venv venv && venv\Scripts\Activate.ps1` (Windows PowerShell)
+3. Install deps: `pip install -r requirements.txt`
+4. Copy config: `copy .env.example .env` — fill placeholders
+5. Start: `uvicorn app.main:app --reload --port 8000`
+6. OAuth: Visit `http://localhost:8000/gmail/auth/url` and complete consent flow
+7. Run tests: `pytest -v` (batched recommended)
+
+**Usage**
+- POST `/classify` — classify an email intent
+- POST `/drafts/generate` — generate a draft reply (PENDING approval)
+- GET `/drafts` / GET `/drafts/{id}` — list/review drafts
+- POST `/approvals/request` / `/{id}/approve` / `/{id}/reject` — approval workflow
+- POST `/send` — send approved draft (gate-checked)
+- GET `/knowledge/ingest` — ingest knowledge base documents
+- GET `/scheduler/status` / POST `/scheduler/start` / `/stop` — scheduler control
+
+**Limitations**
+- Mock LLM is heuristic; real LLM evaluation requires human review
+- Ollama generation may timeout on cold start; further verification needed
+- HTML sanitization is minimal; complex structure may be lost
+- Rate limiter is in-memory, not distributed for scaled deployments
+- Scheduler dedup by `gmail_message_id` only; content hash not checked
+- Postgres requires Alembic migrations; `create_all` is dev-only
+- No `gmail.modify` scope requested at any phase
+- Scheduler polling interval of 60s may miss rapid email arrivals
+- Ambiguous `follow_up` vs `support` intent may misclassify
+- Production deployment not yet executed (per Phase 14 guidance)
 

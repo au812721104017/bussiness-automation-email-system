@@ -27,3 +27,24 @@ build/
 server.pid
 temp_err.txt
 temp_out.txt
+
+# Test output files
+pytest_output.txt
+test_output.txt
+
+# Python temporary scripts
+run_test.py
+recreate_email.py
+
+# Reports
+reports/
+
+# Frontend dependencies and builds
+frontend/node_modules/
+frontend/dist/
+
+# Frontend build log
+frontend/build_log.txt
+
+# Pytest cache
+.pytest_cache/

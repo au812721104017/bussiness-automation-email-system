@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="leafGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#2d5a27"/>
+      <stop offset="100%" style="stop-color:#3a7d3a"/>
+    </linearGradient>
+    <linearGradient id="envelopeGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#fdf6f0"/>
+      <stop offset="100%" style="stop-color:#ffffff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Leaf element -->
+  <path d="M12 2c5.523 0 10 4.477 10 10s-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2Zm-1 9h2v2h-2v-2Zm6-4c0 1.654-1.346 3-3 3s-3-1.346-3-3 1.346-3 3-3 3 1.346 3 3Zm-7.608 5.392l-.707-.707c-.542.862-1.433.862-1.976 0l-.707.707c-.393.77-.017 1.661.588 2.244.588.588 1.333.882 2.244.588s1.656-.308 2.244-.588l.707-.707c.896-.881.908-2.091-.008-2.981Z" fill="url(#leafGradient)"/>
+
+  <!-- Envelope element -->
+  <path d="M7 15l-3-3l5-5l5 5l-3-3l3-3l5 5l-5 5l-3 3ZM17 15l-3-3l5-5l5 5l-3-3l3-3l-5 5l-5-5Z" fill="url(#envelopeGradient)"/>
+
+  <!-- Envelope flap -->
+  <path d="M12 9l3 3l-3 3Z" fill="#fdf6f0"/>
+</svg>

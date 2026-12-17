@@ -38,7 +38,6 @@
 - **Never commit** `credentials.json` or `token.json` — they are gitignored. Tokens are never logged (see `app/services/gmail_service.py:85` redaction).
 - Request minimum scopes; document any scope widening in Phase 8 (send).
 - Never log OAuth tokens, full email bodies, or PII raw. Logs contain only `message_id`, `thread_id`, `body_len`, `sender_domain` (`gmail_service.py:142`).
-- In tests, Gmail client is injected mock — no network, no token file needed (`tests/test_gmail.py`).
 
 ## Verification (Phase 3)
 - App starts without Gmail configured: `GET /gmail/auth/url` returns `configured:false` with setup hint, health still 200.
@@ -46,3 +45,9 @@
 
 ## Production Note
 - For production, store tokens securely (e.g., encrypted DB, Secret Manager), use HTTPS redirect URI, rotate secrets. Enable only when approval gate (Phase 7) is verified.
+
+## Gmail OAuth: Read-Only Access
+- Phase 3 uses scope `https://www.googleapis.com/auth/gmail.readonly` only — read messages, threads, headers, body.
+- `gmail.send` scope (`https://www.googleapis.com/auth/gmail.send`) is added in Phase 8 behind the approval gate.
+- No `gmail.modify` scope is requested at any phase. Token auto-save via `gmail_service.py` helper.
+- In production, store tokens securely (encrypted DB, Secret Manager) and use HTTPS redirect URI.
